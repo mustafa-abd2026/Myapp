@@ -1,0 +1,499 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== Primitive Helpers ====================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsername(username) {
+      return username is string && username.size() >= 3 && username.size() <= 24 && username.matches('^[a-z0-9_]+$');
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.size() >= 12 && code.size() <= 24 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidMemberUids(uids) {
+      return uids is list &&
+             uids.size() == 2 &&
+             uids[0] is string && uids[0].size() >= 1 && uids[0].size() <= 128 &&
+             uids[1] is string && uids[1].size() >= 1 && uids[1].size() <= 128 &&
+             uids[0] != uids[1];
+    }
+
+    function isValidBlockedList(listData, memberUids) {
+      return listData is list &&
+             listData.size() <= 2 &&
+             listData.hasOnly(memberUids);
+    }
+
+    function isActiveUnblockedPair(conversationId, memberUids) {
+      let pairPath = /databases/$(database)/documents/private_pairs/$(conversationId);
+      return exists(pairPath) &&
+             get(pairPath).data.status == 'active' &&
+             get(pairPath).data.memberUids.hasAll(memberUids) &&
+             get(pairPath).data.blockedByUids.size() == 0;
+    }
+
+    // ==================== Schema Validators ====================
+    function isValidProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             isValidUsername(data.username) &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 200)) &&
+             (!('avatarBase64' in data) || (data.avatarBase64 is string && data.avatarBase64.size() <= 120000)) &&
+             data.publicKeyBase64 is string && data.publicKeyBase64.size() >= 16 && data.publicKeyBase64.size() <= 512 &&
+             data.keyFingerprint is string && data.keyFingerprint.size() >= 8 && data.keyFingerprint.size() <= 128 &&
+             data.onlineStatus in ['online', 'offline'] &&
+             (!('partnerUid' in data) || (data.partnerUid is string && data.partnerUid.size() >= 1 && data.partnerUid.size() <= 128 && data.partnerUid != userId)) &&
+             (!('conversationId' in data) || isValidId(data.conversationId)) &&
+             (!('lastSeenAt' in data) || isValidTimestamp(data.lastSeenAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUsernameReservation(data, username) {
+      return isValidUsername(username) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidDevice(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 80 &&
+             data.platform == 'android' &&
+             data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32 &&
+             data.publicKeyFingerprint is string && data.publicKeyFingerprint.size() >= 8 && data.publicKeyFingerprint.size() <= 128 &&
+             isValidTimestamp(data.lastActiveAt) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidInvitation(data) {
+      return data.creatorUid is string && data.creatorUid.size() >= 1 && data.creatorUid.size() <= 128 &&
+             data.creatorDisplayName is string && data.creatorDisplayName.size() >= 1 && data.creatorDisplayName.size() <= 60 &&
+             data.creatorPublicKeyBase64 is string && data.creatorPublicKeyBase64.size() >= 16 && data.creatorPublicKeyBase64.size() <= 512 &&
+             data.creatorKeyFingerprint is string && data.creatorKeyFingerprint.size() >= 8 && data.creatorKeyFingerprint.size() <= 128 &&
+             data.status in ['active', 'used', 'revoked'] &&
+             (!('usedByUid' in data) || (data.usedByUid is string && data.usedByUid.size() >= 1 && data.usedByUid.size() <= 128 && data.usedByUid != data.creatorUid)) &&
+             (!('conversationId' in data) || isValidId(data.conversationId)) &&
+             data.expiresAt is timestamp &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPrivatePair(data) {
+      return data.userAUid is string && data.userAUid.size() >= 1 && data.userAUid.size() <= 128 &&
+             data.userBUid is string && data.userBUid.size() >= 1 && data.userBUid.size() <= 128 &&
+             data.userAUid != data.userBUid &&
+             isValidMemberUids(data.memberUids) &&
+             data.memberUids.hasAll([data.userAUid, data.userBUid]) &&
+             isValidInviteCode(data.inviteCode) &&
+             data.status in ['active', 'unlinked'] &&
+             isValidBlockedList(data.blockedByUids, data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMessage(data) {
+      return data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             data.recipientUid is string && data.recipientUid.size() >= 1 && data.recipientUid.size() <= 128 &&
+             data.senderUid != data.recipientUid &&
+             isValidMemberUids(data.memberUids) &&
+             data.memberUids.hasAll([data.senderUid, data.recipientUid]) &&
+             data.messageType in ['text', 'image', 'file', 'voice'] &&
+             data.ciphertextBase64 is string && data.ciphertextBase64.size() >= 1 && data.ciphertextBase64.size() <= 65536 &&
+             data.ivBase64 is string && data.ivBase64.size() >= 12 && data.ivBase64.size() <= 32 &&
+             data.senderKeyFingerprint is string && data.senderKeyFingerprint.size() >= 8 && data.senderKeyFingerprint.size() <= 128 &&
+             data.status in ['sent', 'delivered', 'read'] &&
+             data.edited is bool &&
+             data.deleted is bool &&
+             (!('attachmentId' in data) || isValidId(data.attachmentId)) &&
+             (!('attachmentChunkCount' in data) || (data.attachmentChunkCount is int && data.attachmentChunkCount >= 1 && data.attachmentChunkCount <= 20)) &&
+             (!('attachmentTotalBytes' in data) || (data.attachmentTotalBytes is int && data.attachmentTotalBytes >= 1 && data.attachmentTotalBytes <= 4000000)) &&
+             (!('replyToMessageId' in data) || isValidId(data.replyToMessageId)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAttachmentChunk(data) {
+      return data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             isValidMemberUids(data.memberUids) &&
+             data.senderUid in data.memberUids &&
+             data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 20 &&
+             data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 20 &&
+             data.chunkIndex < data.totalChunks &&
+             data.ciphertextBase64 is string && data.ciphertextBase64.size() >= 1 && data.ciphertextBase64.size() <= 380000 &&
+             data.ivBase64 is string && data.ivBase64.size() >= 12 && data.ivBase64.size() <= 32 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // Helper: toggling ONLY request.auth.uid in blockedByUids
+    function isSelfBlockToggle(oldList, newList) {
+      return (
+        newList.size() == oldList.size() + 1 &&
+        newList.hasAll(oldList) &&
+        request.auth.uid in newList &&
+        !(request.auth.uid in oldList)
+      ) || (
+        oldList.size() == newList.size() + 1 &&
+        oldList.hasAll(newList) &&
+        request.auth.uid in oldList &&
+        !(request.auth.uid in newList)
+      );
+    }
+
+    // ==================== /profiles/{userId} ====================
+    match /profiles/{userId} {
+      // Strictly owner or paired partner only (no random user lookup, no listing)
+      allow get: if isSignedIn() && isValidId(userId) && (
+        request.auth.uid == userId ||
+        ('partnerUid' in existing() && existing().partnerUid == request.auth.uid)
+      );
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'username', 'publicKeyBase64', 'keyFingerprint', 'onlineStatus', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'username', 'bio', 'avatarBase64', 'publicKeyBase64', 'keyFingerprint', 'onlineStatus', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       isValidProfile(incoming(), userId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Owner updates own profile details or clears link when unlinking
+                         (
+                           request.auth.uid == userId &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'displayName', 'username', 'bio', 'avatarBase64',
+                             'publicKeyBase64', 'keyFingerprint', 'onlineStatus',
+                             'lastSeenAt', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action 2: Owner links self to partner in the exact batch creating private_pairs/{convId}
+                         (
+                           request.auth.uid == userId &&
+                           !('partnerUid' in existing()) &&
+                           'partnerUid' in incoming() &&
+                           'conversationId' in incoming() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['partnerUid', 'conversationId', 'updatedAt']) &&
+                           existsAfter(/databases/$(database)/documents/private_pairs/$(incoming().conversationId)) &&
+                           getAfter(/databases/$(database)/documents/private_pairs/$(incoming().conversationId)).data.memberUids.hasAll([userId, incoming().partnerUid])
+                         ) ||
+                         // Action 3: Redeeming partner links invite creator atomically during invite redemption
+                         (
+                           request.auth.uid != userId &&
+                           !('partnerUid' in existing()) &&
+                           incoming().partnerUid == request.auth.uid &&
+                           'conversationId' in incoming() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['partnerUid', 'conversationId', 'updatedAt']) &&
+                           existsAfter(/databases/$(database)/documents/private_pairs/$(incoming().conversationId)) &&
+                           getAfter(/databases/$(database)/documents/private_pairs/$(incoming().conversationId)).data.memberUids.hasAll([userId, request.auth.uid]) &&
+                           getAfter(/databases/$(database)/documents/private_pairs/$(incoming().conversationId)).data.userAUid == userId &&
+                           getAfter(/databases/$(database)/documents/private_pairs/$(incoming().conversationId)).data.userBUid == request.auth.uid
+                         ) ||
+                         // Action 4: Either member clears partnerUid/conversationId ONLY when the pair is unlinked
+                         (
+                           'partnerUid' in existing() &&
+                           'conversationId' in existing() &&
+                           (request.auth.uid == userId || existing().partnerUid == request.auth.uid) &&
+                           !('partnerUid' in incoming()) &&
+                           !('conversationId' in incoming()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['partnerUid', 'conversationId', 'updatedAt']) &&
+                           existsAfter(/databases/$(database)/documents/private_pairs/$(existing().conversationId)) &&
+                           getAfter(/databases/$(database)/documents/private_pairs/$(existing().conversationId)).data.status == 'unlinked'
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // ==================== /usernames/{username} ====================
+    match /usernames/{username} {
+      // Exact availability lookup only; listing/discovery strictly forbidden
+      allow get: if isSignedIn() && isValidUsername(username);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidUsername(username) &&
+                       incoming().keys().hasAll(['userId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'createdAt']) &&
+                       incoming().userId == request.auth.uid &&
+                       isValidUsernameReservation(incoming(), username);
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() &&
+                       isValidUsername(username) &&
+                       existing().userId == request.auth.uid;
+    }
+
+    // ==================== /users/{userId}/devices/{deviceId} ====================
+    match /users/{userId}/devices/{deviceId} {
+      allow get: if isSignedIn() && isValidId(userId) && isValidId(deviceId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidId(deviceId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['userId', 'deviceName', 'platform', 'appVersion', 'publicKeyFingerprint', 'lastActiveAt', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'deviceName', 'platform', 'appVersion', 'publicKeyFingerprint', 'lastActiveAt', 'createdAt']) &&
+                       isValidDevice(incoming(), userId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidId(deviceId) &&
+                       request.auth.uid == userId &&
+                       isValidDevice(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'appVersion', 'publicKeyFingerprint', 'lastActiveAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && isValidId(deviceId) && request.auth.uid == userId;
+    }
+
+    // ==================== /invitations/{inviteCode} ====================
+    match /invitations/{inviteCode} {
+      // Creator can always read; anyone holding exact 12+ char random active code can preview to redeem
+      allow get: if isSignedIn() && isValidInviteCode(inviteCode) && (
+        existing().creatorUid == request.auth.uid ||
+        (existing().status == 'active' && existing().expiresAt > request.time) ||
+        ('usedByUid' in existing() && existing().usedByUid == request.auth.uid)
+      );
+      allow list: if isSignedIn() && existing().creatorUid == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidInviteCode(inviteCode) &&
+                       incoming().keys().hasAll(['creatorUid', 'creatorDisplayName', 'creatorPublicKeyBase64', 'creatorKeyFingerprint', 'status', 'expiresAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['creatorUid', 'creatorDisplayName', 'creatorPublicKeyBase64', 'creatorKeyFingerprint', 'status', 'expiresAt', 'createdAt', 'updatedAt']) &&
+                       isValidInvitation(incoming()) &&
+                       incoming().creatorUid == request.auth.uid &&
+                       incoming().status == 'active' &&
+                       incoming().expiresAt > request.time;
+
+      allow update: if isSignedIn() &&
+                       isValidInviteCode(inviteCode) &&
+                       isValidInvitation(incoming()) &&
+                       incoming().creatorUid == existing().creatorUid &&
+                       incoming().creatorDisplayName == existing().creatorDisplayName &&
+                       incoming().creatorPublicKeyBase64 == existing().creatorPublicKeyBase64 &&
+                       incoming().creatorKeyFingerprint == existing().creatorKeyFingerprint &&
+                       incoming().expiresAt == existing().expiresAt &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Creator revokes active invitation
+                         (
+                           existing().creatorUid == request.auth.uid &&
+                           existing().status == 'active' &&
+                           incoming().status == 'revoked' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                         ) ||
+                         // Action 2: Single-use redemption by a second user atomically creating private_pairs
+                         (
+                           existing().creatorUid != request.auth.uid &&
+                           existing().status == 'active' &&
+                           existing().expiresAt > request.time &&
+                           incoming().status == 'used' &&
+                           incoming().usedByUid == request.auth.uid &&
+                           'conversationId' in incoming() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'usedByUid', 'conversationId', 'updatedAt']) &&
+                           !exists(/databases/$(database)/documents/private_pairs/$(incoming().conversationId)) &&
+                           existsAfter(/databases/$(database)/documents/private_pairs/$(incoming().conversationId)) &&
+                           getAfter(/databases/$(database)/documents/private_pairs/$(incoming().conversationId)).data.inviteCode == inviteCode &&
+                           getAfter(/databases/$(database)/documents/private_pairs/$(incoming().conversationId)).data.memberUids.hasAll([existing().creatorUid, request.auth.uid])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidInviteCode(inviteCode) && existing().creatorUid == request.auth.uid;
+    }
+
+    // ==================== /private_pairs/{conversationId} ====================
+    match /private_pairs/{conversationId} {
+      allow get: if isSignedIn() && isValidId(conversationId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       incoming().keys().hasAll(['userAUid', 'userBUid', 'memberUids', 'inviteCode', 'status', 'blockedByUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userAUid', 'userBUid', 'memberUids', 'inviteCode', 'status', 'blockedByUids', 'createdAt', 'updatedAt']) &&
+                       isValidPrivatePair(incoming()) &&
+                       request.auth.uid == incoming().userBUid &&
+                       incoming().status == 'active' &&
+                       incoming().blockedByUids.size() == 0 &&
+                       // Must consume an active, unexpired single-use invite created by userAUid
+                       exists(/databases/$(database)/documents/invitations/$(incoming().inviteCode)) &&
+                       get(/databases/$(database)/documents/invitations/$(incoming().inviteCode)).data.status == 'active' &&
+                       get(/databases/$(database)/documents/invitations/$(incoming().inviteCode)).data.expiresAt > request.time &&
+                       get(/databases/$(database)/documents/invitations/$(incoming().inviteCode)).data.creatorUid == incoming().userAUid &&
+                       getAfter(/databases/$(database)/documents/invitations/$(incoming().inviteCode)).data.status == 'used' &&
+                       getAfter(/databases/$(database)/documents/invitations/$(incoming().inviteCode)).data.usedByUid == request.auth.uid &&
+                       getAfter(/databases/$(database)/documents/invitations/$(incoming().inviteCode)).data.conversationId == conversationId;
+
+      allow update: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       request.auth.uid in existing().memberUids &&
+                       isValidPrivatePair(incoming()) &&
+                       incoming().userAUid == existing().userAUid &&
+                       incoming().userBUid == existing().userBUid &&
+                       incoming().memberUids == existing().memberUids &&
+                       incoming().inviteCode == existing().inviteCode &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Member toggles ONLY their own UID in blockedByUids while active
+                         (
+                           existing().status == 'active' &&
+                           incoming().status == 'active' &&
+                           isSelfBlockToggle(existing().blockedByUids, incoming().blockedByUids) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['blockedByUids', 'updatedAt'])
+                         ) ||
+                         // Action 2: Terminal unlink (cannot be re-activated; requires a new invite)
+                         (
+                           existing().status == 'active' &&
+                           incoming().status == 'unlinked' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       request.auth.uid in existing().memberUids &&
+                       existing().status == 'unlinked';
+    }
+
+    // ==================== /conversations/{conversationId}/messages/{messageId} ====================
+    match /conversations/{conversationId}/messages/{messageId} {
+      allow get: if isSignedIn() &&
+                    isValidId(conversationId) &&
+                    isValidId(messageId) &&
+                    request.auth.uid in existing().memberUids;
+
+      allow list: if isSignedIn() &&
+                     request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       isValidId(messageId) &&
+                       incoming().keys().hasAll([
+                         'senderUid', 'recipientUid', 'memberUids', 'messageType',
+                         'ciphertextBase64', 'ivBase64', 'senderKeyFingerprint',
+                         'status', 'edited', 'deleted', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'senderUid', 'recipientUid', 'memberUids', 'messageType',
+                         'ciphertextBase64', 'ivBase64', 'senderKeyFingerprint',
+                         'status', 'edited', 'deleted', 'attachmentId',
+                         'attachmentChunkCount', 'attachmentTotalBytes',
+                         'replyToMessageId', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMessage(incoming()) &&
+                       incoming().senderUid == request.auth.uid &&
+                       incoming().status == 'sent' &&
+                       incoming().edited == false &&
+                       incoming().deleted == false &&
+                       // Server-side 2-user membership & block enforcement
+                       isActiveUnblockedPair(conversationId, incoming().memberUids);
+
+      allow update: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       isValidId(messageId) &&
+                       request.auth.uid in existing().memberUids &&
+                       isValidMessage(incoming()) &&
+                       incoming().senderUid == existing().senderUid &&
+                       incoming().recipientUid == existing().recipientUid &&
+                       incoming().memberUids == existing().memberUids &&
+                       incoming().messageType == existing().messageType &&
+                       incoming().senderKeyFingerprint == existing().senderKeyFingerprint &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Sender edits message text (only if not deleted and unblocked)
+                         (
+                           existing().senderUid == request.auth.uid &&
+                           existing().deleted == false &&
+                           incoming().deleted == false &&
+                           incoming().edited == true &&
+                           isActiveUnblockedPair(conversationId, existing().memberUids) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['ciphertextBase64', 'ivBase64', 'edited', 'updatedAt'])
+                         ) ||
+                         // Action 2: Sender soft-deletes message
+                         (
+                           existing().senderUid == request.auth.uid &&
+                           incoming().deleted == true &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'ciphertextBase64', 'ivBase64', 'deleted',
+                             'attachmentId', 'attachmentChunkCount', 'attachmentTotalBytes', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action 3: Recipient updates delivery/read receipt
+                         (
+                           existing().recipientUid == request.auth.uid &&
+                           incoming().status in ['delivered', 'read'] &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       isValidId(messageId) &&
+                       existing().senderUid == request.auth.uid;
+    }
+
+    // ==================== /conversations/{conversationId}/attachments/{attachmentId}/chunks/{chunkId} ====================
+    match /conversations/{conversationId}/attachments/{attachmentId}/chunks/{chunkId} {
+      allow get: if isSignedIn() &&
+                    isValidId(conversationId) &&
+                    isValidId(attachmentId) &&
+                    isValidId(chunkId) &&
+                    request.auth.uid in existing().memberUids;
+
+      allow list: if isSignedIn() &&
+                     request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       isValidId(attachmentId) &&
+                       isValidId(chunkId) &&
+                       incoming().keys().hasAll([
+                         'senderUid', 'memberUids', 'chunkIndex', 'totalChunks',
+                         'ciphertextBase64', 'ivBase64', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'senderUid', 'memberUids', 'chunkIndex', 'totalChunks',
+                         'ciphertextBase64', 'ivBase64', 'createdAt'
+                       ]) &&
+                       isValidAttachmentChunk(incoming()) &&
+                       incoming().senderUid == request.auth.uid &&
+                       isActiveUnblockedPair(conversationId, incoming().memberUids);
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       isValidId(attachmentId) &&
+                       isValidId(chunkId) &&
+                       existing().senderUid == request.auth.uid;
+    }
+  }
+}

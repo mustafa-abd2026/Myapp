@@ -1,0 +1,153 @@
+{
+  "entities": {
+    "Profile": {
+      "title": "Profile",
+      "description": "Messaging profile visible only to owner and their single paired partner. No PII (email/phone) stored here.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the profile owner." },
+        "displayName": { "type": "string", "description": "User display name (1-60 chars)." },
+        "username": { "type": "string", "description": "Unique lowercase handle matching ^[a-z0-9_]{3,24}$." },
+        "bio": { "type": "string", "description": "Optional short bio (0-200 chars)." },
+        "avatarBase64": { "type": "string", "description": "Optional compressed avatar thumbnail in base64 (<= 120000 chars)." },
+        "publicKeyBase64": { "type": "string", "description": "EC P-256 public key (X.509/SPKI base64) used for ECDH E2EE." },
+        "keyFingerprint": { "type": "string", "description": "SHA-256 fingerprint of the user's public key for safety verification." },
+        "onlineStatus": { "type": "string", "enum": ["online", "offline"], "description": "Current presence status." },
+        "partnerUid": { "type": "string", "description": "Optional UID of the single paired partner." },
+        "conversationId": { "type": "string", "description": "Optional ID of the active private pair conversation." },
+        "lastSeenAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last activity." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "displayName", "username", "publicKeyBase64", "keyFingerprint", "onlineStatus", "createdAt", "updatedAt"]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Maps a unique lowercase username to its owning Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp." }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "UserDevice": {
+      "title": "UserDevice",
+      "description": "Registered device session owned strictly by the user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "deviceName": { "type": "string", "description": "Friendly Android device name." },
+        "platform": { "type": "string", "enum": ["android"], "description": "Platform identifier." },
+        "appVersion": { "type": "string", "description": "App version name." },
+        "publicKeyFingerprint": { "type": "string", "description": "Fingerprint of device E2EE public key." },
+        "lastActiveAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last active session." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp." }
+      },
+      "required": ["userId", "deviceName", "platform", "appVersion", "publicKeyFingerprint", "lastActiveAt", "createdAt"]
+    },
+    "Invitation": {
+      "title": "Invitation",
+      "description": "Single-use expiring invitation code for creating a strictly 2-user private pair.",
+      "type": "object",
+      "properties": {
+        "creatorUid": { "type": "string", "description": "UID of the user who created the invitation." },
+        "creatorDisplayName": { "type": "string", "description": "Creator display name shown on redeem preview." },
+        "creatorPublicKeyBase64": { "type": "string", "description": "Creator EC P-256 public key." },
+        "creatorKeyFingerprint": { "type": "string", "description": "Creator key fingerprint." },
+        "status": { "type": "string", "enum": ["active", "used", "revoked"], "description": "Lifecycle state." },
+        "usedByUid": { "type": "string", "description": "UID of the single user who redeemed this code." },
+        "conversationId": { "type": "string", "description": "ID of the private_pair created upon redemption." },
+        "expiresAt": { "type": "string", "format": "date-time", "description": "Expiration timestamp." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update server timestamp." }
+      },
+      "required": ["creatorUid", "creatorDisplayName", "creatorPublicKeyBase64", "creatorKeyFingerprint", "status", "expiresAt", "createdAt", "updatedAt"]
+    },
+    "PrivatePair": {
+      "title": "PrivatePair",
+      "description": "Locked 2-user relationship record controlling access, blocking, and unlinking.",
+      "type": "object",
+      "properties": {
+        "userAUid": { "type": "string", "description": "First user UID (invite creator)." },
+        "userBUid": { "type": "string", "description": "Second user UID (invite redeemer)." },
+        "memberUids": { "type": "array", "description": "Exactly 2 UIDs matching userAUid and userBUid." },
+        "inviteCode": { "type": "string", "description": "Redeemed invitation code." },
+        "status": { "type": "string", "enum": ["active", "unlinked"], "description": "Pair status." },
+        "blockedByUids": { "type": "array", "description": "UIDs (0..2) that have blocked the conversation." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update server timestamp." }
+      },
+      "required": ["userAUid", "userBUid", "memberUids", "inviteCode", "status", "blockedByUids", "createdAt", "updatedAt"]
+    },
+    "EncryptedMessage": {
+      "title": "EncryptedMessage",
+      "description": "End-to-end encrypted chat message; plaintext never leaves the client devices.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "description": "Sender UID." },
+        "recipientUid": { "type": "string", "description": "Recipient UID." },
+        "memberUids": { "type": "array", "description": "Denormalized pair of member UIDs for rule-enforced queries." },
+        "messageType": { "type": "string", "enum": ["text", "image", "file", "voice"], "description": "Coarse payload type." },
+        "ciphertextBase64": { "type": "string", "description": "AES-256-GCM ciphertext of encrypted JSON payload." },
+        "ivBase64": { "type": "string", "description": "Base64 96-bit random GCM initialization vector." },
+        "senderKeyFingerprint": { "type": "string", "description": "Sender public key fingerprint." },
+        "status": { "type": "string", "enum": ["sent", "delivered", "read"], "description": "Delivery state." },
+        "edited": { "type": "boolean", "description": "True if sender edited the encrypted payload." },
+        "deleted": { "type": "boolean", "description": "True if sender soft-deleted the message." },
+        "attachmentId": { "type": "string", "description": "Optional attachment ID under conversation attachments." },
+        "attachmentChunkCount": { "type": "integer", "description": "Optional number of encrypted chunks (1..20)." },
+        "attachmentTotalBytes": { "type": "integer", "description": "Optional raw encrypted size in bytes." },
+        "replyToMessageId": { "type": "string", "description": "Optional ID of replied message." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update server timestamp." }
+      },
+      "required": ["senderUid", "recipientUid", "memberUids", "messageType", "ciphertextBase64", "ivBase64", "senderKeyFingerprint", "status", "edited", "deleted", "createdAt", "updatedAt"]
+    },
+    "AttachmentChunk": {
+      "title": "AttachmentChunk",
+      "description": "Immutable client-side encrypted chunk of an image, file, or voice note.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "description": "Sender UID." },
+        "memberUids": { "type": "array", "description": "Denormalized pair of member UIDs." },
+        "chunkIndex": { "type": "integer", "description": "Zero-based chunk index (0..19)." },
+        "totalChunks": { "type": "integer", "description": "Total chunk count (1..20)." },
+        "ciphertextBase64": { "type": "string", "description": "Encrypted chunk bytes encoded as base64 (<= 380000 chars)." },
+        "ivBase64": { "type": "string", "description": "Base64 96-bit GCM IV for this chunk." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp." }
+      },
+      "required": ["senderUid", "memberUids", "chunkIndex", "totalChunks", "ciphertextBase64", "ivBase64", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/profiles/{userId}": {
+      "schema": { "$ref": "#/entities/Profile" },
+      "description": "User messaging profiles isolated to owner and paired partner."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Unique handle index with exact-lookup only and zero listing."
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/UserDevice" },
+      "description": "Per-user registered devices and sessions."
+    },
+    "/invitations/{inviteCode}": {
+      "schema": { "$ref": "#/entities/Invitation" },
+      "description": "Cryptographically random single-use expiring invite codes."
+    },
+    "/private_pairs/{conversationId}": {
+      "schema": { "$ref": "#/entities/PrivatePair" },
+      "description": "Strict 2-user relationship records with server-enforced blocking."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/EncryptedMessage" },
+      "description": "End-to-end encrypted messages between the paired users."
+    },
+    "/conversations/{conversationId}/attachments/{attachmentId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/AttachmentChunk" },
+      "description": "Immutable client-encrypted attachment chunks."
+    }
+  }
+}

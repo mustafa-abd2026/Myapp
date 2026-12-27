@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Paper base matching user-provided icon (#F1F1EF) -->
+    <path
+        android:fillColor="#F1F1EF"
+        android:pathData="M0,0h108v108h-108z" />
+
+    <!-- Yellow/orange top header bar matched to exact safe-zone proportion (y=0..37.69) -->
+    <path android:pathData="M0,0h108v37.69h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="37.69"
+                android:startX="54"
+                android:startY="18"
+                android:type="linear">
+                <item
+                    android:color="#FEBF04"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FFAE03"
+                    android:offset="0.45" />
+                <item
+                    android:color="#FF9C03"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle warm divider transition beneath header -->
+    <path
+        android:fillColor="#F5DCB4"
+        android:pathData="M0,37.45h108v0.35h-108z" />
+
+    <!-- Vertical red margin line (#FF9494) aligned with user icon -->
+    <path
+        android:fillColor="#FF9494"
+        android:pathData="M30.86,37.69h0.44v70.31h-0.44z" />
+
+    <!-- Horizontal ruled lines (#B2B2B2) aligned with user icon -->
+    <path
+        android:fillColor="#B2B2B2"
+        android:pathData="M0,48.50h108v0.42h-108z" />
+    <path
+        android:fillColor="#B2B2B2"
+        android:pathData="M0,58.48h108v0.42h-108z" />
+    <path
+        android:fillColor="#B2B2B2"
+        android:pathData="M0,68.47h108v0.42h-108z" />
+    <path
+        android:fillColor="#B2B2B2"
+        android:pathData="M0,78.45h108v0.42h-108z" />
+    <path
+        android:fillColor="#B2B2B2"
+        android:pathData="M0,88.43h108v0.42h-108z" />
+</vector>
